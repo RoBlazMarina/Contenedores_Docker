@@ -52,6 +52,8 @@ $pdo = new PDO($dsn, 'usuario', 'clave', [
 
 ✅ **Cómo sabes que funciona:** el paso 1 sale **en verde**, con 15 objetos y 6 aventureros. Ahora rompe el código a propósito: cambia `'bd' => 'mercado_gremio'` por `'mercado'` en `config.php` y lee el error que sale. Después déjalo como estaba.
 
+
+
 💾 `git commit -am "Paso 1: conexión PDO"`
 
 Ahora mira los pasos **3**, **8** y **9**: ya funcionan. Léelos para ver cómo llegan las filas a PHP.

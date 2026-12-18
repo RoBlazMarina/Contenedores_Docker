@@ -32,12 +32,40 @@ final class ObjetoModelo
 
         // TODO 2.1 · Si llega $tipo y está en self::TIPOS, añade " AND tipo = :tipo"
         //            y guarda el valor en $parametros[':tipo'].
+
+        if ($tipo !== null && in_array($tipo, self::TIPOS, true)){
+            $sql .= ' AND tipo = :tipo';
+            $parametros[':tipo'] = $tipo;
+        }
+
+
+
         // TODO 2.2 · Lo mismo con $precioMax  →  " AND precio <= :precio_max"
+
+        if ($precioMax !== null) {
+            $sql .= ' AND precio <= :precio_max';
+            $parametros[':precio_max'] = $precioMax;
+        }
+
         // TODO 2.3 · Si $soloStock es true      →  " AND stock > 0"   (no lleva parámetro)
+        
+        if ($soloStock) {
+            $sql .= ' AND stock > 0';
+        }
+        
         // TODO 2.4 · Añade el ORDER BY eligiendo de self::ORDENES (lista blanca).
         //            ¿Por qué aquí no se puede usar un parámetro?
 
+        $orderBy = self::ORDENES[$orden] ?? self::ORDENES['nombre'];
+        $sql .= " ORDER BY {$orderBy}";
+
+
         // TODO 2.5 · prepare() + execute($parametros) + fetchAll()
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($parametros);
+        return $stmt->fetchAll();
+
         throw new Pendiente('Paso 2: completa ObjetoModelo::listar()');
     }
 
@@ -61,7 +89,11 @@ final class ObjetoModelo
     {
         // TODO 4.1 · SELECT * ... WHERE id = ?   (sentencia preparada)
         //            Ojo: fetch() devuelve false si no hay fila; aquí hay que devolver null.
-        throw new Pendiente('Paso 4: completa ObjetoModelo::buscar()');
+        $stmt = $this->pdo->prepare('SELECT * FROM objetos WHERE id = ?');
+        $stmt->execute([$id]);
+        $fila = $stmt->fetch();
+
+        return $fila === false ? null : $fila;
     }
 
     /** INSERT. Devuelve el id generado por AUTO_INCREMENT. */
@@ -70,15 +102,47 @@ final class ObjetoModelo
         // TODO 4.2 · INSERT con parámetros con nombre (:nombre, :tipo, ...).
         //            Si la descripción viene vacía, guarda NULL.
         //            Devuelve el id generado con lastInsertId().
-        throw new Pendiente('Paso 4: completa ObjetoModelo::crear()');
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO objetos (nombre, tipo, rareza, precio, stock, descripcion)
+             VALUES (:nombre, :tipo, :rareza, :precio, :stock, :descripcion)'
+        );
+        $stmt->execute([
+            ':nombre'      => $d['nombre'],
+            ':tipo'        => $d['tipo'],
+            ':rareza'      => $d['rareza'],
+            ':precio'      => $d['precio'],
+            ':stock'       => $d['stock'],
+            ':descripcion' => $d['descripcion'] === '' ? null : $d['descripcion'],
+        ]);
+
+        return (int) $this->pdo->lastInsertId();;
     }
 
     /** UPDATE. Devuelve cuántas filas han cambiado. */
     public function actualizar(int $id, array $d): int
     {
         // TODO 4.3 · UPDATE ... SET ... WHERE id = :id
-        //            Devuelve rowCount(): ¿qué vale si no cambias ningún dato?
-        throw new Pendiente('Paso 4: completa ObjetoModelo::actualizar()');
+        $stmt = $this->pdo->prepare(
+            'UPDATE objetos
+                SET nombre = :nombre,
+                    tipo = :tipo,
+                    rareza = :rareza,
+                    precio = :precio,
+                    stock = :stock,
+                    descripcion = :descripcion
+              WHERE id = :id'
+        );
+        $stmt->execute([
+            ':id'          => $id,
+            ':nombre'      => $d['nombre'],
+            ':tipo'        => $d['tipo'],
+            ':rareza'      => $d['rareza'],
+            ':precio'      => $d['precio'],
+            ':stock'       => $d['stock'],
+            ':descripcion' => $d['descripcion'] === '' ? null : $d['descripcion'],
+        ]);
+
+        return $stmt->rowCount();
     }
 
     /**
@@ -88,8 +152,11 @@ final class ObjetoModelo
     public function borrar(int $id): int
     {
         // TODO 4.4 · DELETE ... WHERE id = ?   y devuelve rowCount().
-        //            No captures aquí la PDOException: la trata objeto_borrar.php.
-        throw new Pendiente('Paso 4: completa ObjetoModelo::borrar()');
+
+        $stmt = $this->pdo->prepare('DELETE FROM objetos WHERE id = ?');
+        $stmt->execute([$id]);
+
+        return $stmt->rowCount();
     }
 
     /**

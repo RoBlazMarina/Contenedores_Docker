@@ -35,23 +35,122 @@ final class MercadoModelo
 
         // TODO 6 · Programa la compra. Ve añadiendo a $this->traza[] un texto por cada paso
         //          para que la página muestre qué ha pasado.
+
+        $bloqueo = $conTransaccion ? ' FOR UPDATE' : '';
+
+        try {
         //
         //  a) Si $conTransaccion: beginTransaction()
+
+        if ($conTransaccion) {
+                $this->pdo->beginTransaction();
+                $this->traza[] = 'BEGIN TRANSACTION';
+            } else {
+                $this->traza[] = 'SIN transacción (autocommit activo)';
+            }
+
+
         //  b) Lee el oro del aventurero y el precio y stock del objeto
         //     (con " FOR UPDATE" si hay transacción). Si no existen → DomainException.
+        
+        $stmtA = $this->pdo->prepare("SELECT nombre, oro FROM aventureros WHERE id = ?{$bloqueo}");
+            $stmtA->execute([$aventureroId]);
+            $aventurero = $stmtA->fetch();
+            if ($aventurero === false) {
+                throw new DomainException('El aventurero no existe.');
+            }
+
+            $stmtO = $this->pdo->prepare("SELECT nombre, precio, stock FROM objetos WHERE id = ?{$bloqueo}");
+            $stmtO->execute([$objetoId]);
+            $objeto = $stmtO->fetch();
+            if ($objeto === false) {
+                throw new DomainException('El objeto no existe.');
+            }
+        
         //  c) Comprueba stock y oro suficientes → si no, DomainException con un mensaje claro.
+        
+        if ($objeto['stock'] < $cantidad) {
+                throw new DomainException("Stock insuficiente de {$objeto['nombre']} (quedan {$objeto['stock']}).");
+            }
+
+            $total = $objeto['precio'] * $cantidad;
+            if ($aventurero['oro'] < $total) {
+                throw new DomainException("Oro insuficiente: cuesta {$total} y {$aventurero['nombre']} tiene {$aventurero['oro']}.");
+            }
+        
         //  d) UPDATE aventureros: resta el total de oro.
+
+        $stmtOro = $this->pdo->prepare('UPDATE aventureros SET oro = oro - ? WHERE id = ?');
+        $stmtOro->execute([$total, $aventureroId]);
+        $this->traza[] = "Oro restado: -{$total} a {$aventurero['nombre']}";
+
         //  e) if ($forzarFallo) throw new RuntimeException('Fallo simulado tras cobrar');
+        
+        if ($forzarFallo) {
+                $this->traza[] = 'ERROR simulado tras cobrar el oro';
+                throw new RuntimeException('Fallo simulado tras cobrar');
+            }$stmtZurron = $this->pdo->prepare(
+                'INSERT INTO zurron (aventurero_id, objeto_id, cantidad)
+                 VALUES (:a, :o, :c) AS nuevo
+                 ON DUPLICATE KEY UPDATE cantidad = zurron.cantidad + nuevo.cantidad'
+            );
+            $stmtZurron->execute([
+                ':a' => $aventureroId,
+                ':o' => $objetoId,
+                ':c' => $cantidad,
+            ]);
+            $this->traza[] = "Añadido al zurrón: {$cantidad}× {$objeto['nombre']}";
+       
         //  f) UPDATE objetos: resta el stock.
+
+        $stmtStock = $this->pdo->prepare('UPDATE objetos SET stock = stock - ? WHERE id = ?');
+        $stmtStock->execute([$cantidad, $objetoId]);
+        $this->traza[] = "Stock restado: -{$cantidad} de {$objeto['nombre']}";
+
         //  g) INSERT en zurron; si ya lo tenía, suma la cantidad:
         //       INSERT ... VALUES (:a, :o, :c) AS nuevo
         //       ON DUPLICATE KEY UPDATE cantidad = zurron.cantidad + nuevo.cantidad
+        
+        $stmtZurron = $this->pdo->prepare(
+                'INSERT INTO zurron (aventurero_id, objeto_id, cantidad)
+                VALUES (:a, :o, :c) AS nuevo
+                ON DUPLICATE KEY UPDATE cantidad = zurron.cantidad + nuevo.cantidad'
+            );
+            $stmtZurron->execute([
+                ':a' => $aventureroId,
+                ':o' => $objetoId,
+                ':c' => $cantidad,
+            ]);
+            $this->traza[] = "Añadido al zurrón: {$cantidad}× {$objeto['nombre']}";
+        
+        
         //  h) INSERT en compras (guarda el precio_unitario del momento).
+        
+        $stmtCompra = $this->pdo->prepare(
+                'INSERT INTO compras (aventurero_id, objeto_id, cantidad, precio_unitario)
+                VALUES (:a, :o, :c, :p)'
+            );
+            $stmtCompra->execute([
+                ':a' => $aventureroId,
+                ':o' => $objetoId,
+                ':c' => $cantidad,
+                ':p' => $objeto['precio'],
+            ]);
+            $this->traza[] = 'Compra registrada en el historial';
+
         //  i) Si $conTransaccion: commit()
-        //
-        //  Todo dentro de try/catch (Throwable $ex):
-        //     si inTransaction() → rollBack();  y después  throw $ex;
-        throw new Pendiente('Paso 6: completa MercadoModelo::comprar()');
+if ($conTransaccion) {
+                $this->pdo->commit();
+                $this->traza[] = 'COMMIT';
+            }
+        } catch (Throwable $ex) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+                $this->traza[] = 'ROLLBACK (todo deshecho)';
+            }
+            throw $ex;
+        }
+
     }
 
     /** Oro gastado por cada aventurero (LEFT JOIN para incluir a quien no ha comprado). */
@@ -100,16 +199,102 @@ final class MercadoModelo
         $esperada  = ['nombre', 'tipo', 'rareza', 'precio', 'stock', 'descripcion'];
 
         // TODO 7.1 · Abre el fichero con fopen() en modo lectura.
+
+        $f = fopen($ruta, 'r');
+        if ($f === false) {
+            throw new DomainException('No se ha podido abrir el fichero CSV.');
+        }
+
         // TODO 7.2 · Lee la cabecera con fgetcsv($f, null, ';', '"', '') y quítale el BOM
         //            (preg_replace('/^\xEF\xBB\xBF/', '', ...)). Si no es $esperada → DomainException.
+        
+        $cabecera = fgetcsv($f, null, ';', '"', '');
+        if ($cabecera === false) {
+            fclose($f);
+            throw new DomainException('El fichero CSV está vacío.');
+        }
+        $cabecera[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $cabecera[0]);
+        $cabecera    = array_map('trim', $cabecera);
+        if ($cabecera !== $esperada) {
+            fclose($f);
+            throw new DomainException('Cabecera CSV no válida. Se esperaba: ' . implode(';', $esperada));
+        }
+
         // TODO 7.3 · Prepara UNA vez el INSERT ... AS n ON DUPLICATE KEY UPDATE ...
+        
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO objetos (nombre, tipo, rareza, precio, stock, descripcion)
+            VALUES (:nombre, :tipo, :rareza, :precio, :stock, :descripcion) AS n
+            ON DUPLICATE KEY UPDATE
+                tipo        = n.tipo,
+                rareza      = n.rareza,
+                precio      = n.precio,
+                stock       = n.stock,
+                descripcion = n.descripcion'
+        );
+
         // TODO 7.4 · beginTransaction() y recorre el resto de líneas con fgetcsv():
         //              - salta las líneas en blanco ([null])
         //              - valida con ObjetoModelo::validar(array_combine($esperada, $campos))
         //              - si hay errores, añádelos a $resultado['errores'] con el número de línea
         //              - si no, execute(); rowCount() = 1 insertado, 2 actualizado
+        
+        $linea = 1;
+        $this->pdo->beginTransaction();
+        try {
+            while (($campos = fgetcsv($f, null, ';', '"', '')) !== false) {
+                $linea++;
+                if ($campos === [null]) {
+                    continue;
+                }
+                if (count($campos) !== count($esperada)) {
+                    $resultado['errores'][] = "Línea {$linea}: número de columnas incorrecto.";
+                    continue;
+                }
+
+                [$d, $errores] = ObjetoModelo::validar(array_combine($esperada, $campos));
+                if ($errores !== []) {
+                    $resultado['errores'][] = "Línea {$linea}: " . implode(' ', $errores);
+                    continue;
+                }
+
+                $stmt->execute([
+                    ':nombre'      => $d['nombre'],
+                    ':tipo'        => $d['tipo'],
+                    ':rareza'      => $d['rareza'],
+                    ':precio'      => $d['precio'],
+                    ':stock'       => $d['stock'],
+                    ':descripcion' => $d['descripcion'] === '' ? null : $d['descripcion'],
+                ]);
+
+                $afectadas = $stmt->rowCount();
+                if ($afectadas === 1) {
+                    $resultado['insertados']++;
+                } elseif ($afectadas === 2) {
+                    $resultado['actualizados']++;
+                }
+            }
+        
         // TODO 7.5 · fclose(). Si hubo algún error → rollBack() y pon los contadores a 0;
         //            si no → commit().
-        throw new Pendiente('Paso 7: completa MercadoModelo::importarCsv()');
+        fclose($f);
+            if ($resultado['errores'] !== []) {
+                $this->pdo->rollBack();
+                $resultado['insertados']   = 0;
+                $resultado['actualizados'] = 0;
+            } else {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $ex) {
+            if (is_resource($f)) {
+                fclose($f);
+            }
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $ex;
+        }
+
+        return $resultado;
     }
 }
